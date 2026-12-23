@@ -1,0 +1,4 @@
+.env
+outage_state.json
+outage_state.tmp
+__pycache__/
