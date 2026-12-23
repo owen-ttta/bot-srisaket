@@ -1,12 +1,3 @@
-#!/usr/bin/env python3
-"""แจ้งเตือนไฟดับเข้า LINE โดยดูว่าอุปกรณ์ Tuya ที่บ้านออนไลน์อยู่หรือไม่
-ต้องรันบนเครื่องนอกบ้าน (เช่น VPS) เพราะไฟดับแล้วเครื่องในบ้านจะส่งข้อความไม่ได้
-ใช้ Python 3.9 ขึ้นไป ไม่ต้องติดตั้งไลบรารีเพิ่ม
-
-  python outage_line_alert.py check   ดูว่าอุปกรณ์ออนไลน์อยู่ไหม
-  python outage_line_alert.py test    ส่งข้อความทดสอบเข้า LINE
-  python outage_line_alert.py         เริ่มเฝ้าดู
-"""
 import hashlib
 import hmac
 import json
@@ -37,7 +28,7 @@ def load_env():
 def need(key):
     value = os.environ.get(key, "")
     if not value:
-        sys.exit(f"ยังไม่ได้ใส่ค่า {key} ในไฟล์ .env")
+        sys.exit(f"ยังไม่ได้ใส่ค่า {key}")
     return value
 
 
@@ -85,7 +76,7 @@ class Tuya:
             r = self._call(path, self.token)
             if r.get("success"):
                 return r["result"]
-            if r.get("code") in (1010, 1011) and attempt == 0:  # token หมดอายุ
+            if r.get("code") in (1010, 1011) and attempt == 0:
                 self.expires = 0
                 continue
             raise RuntimeError(f"Tuya: {r.get('code')} {r.get('msg')}")
@@ -118,7 +109,6 @@ def save(state):
 
 
 def evaluate(state, online, now, wait, notify_back, send):
-    """เปลี่ยน state หลังส่งสำเร็จเท่านั้น ถ้าส่งพลาดจะลองใหม่รอบหน้า"""
     ts = now.timestamp()
     if online:
         if state.get("alerted") and notify_back:
@@ -129,8 +119,7 @@ def evaluate(state, online, now, wait, notify_back, send):
     since = state.setdefault("since", ts)
     if not state.get("alerted") and ts - since >= wait:
         start = datetime.fromtimestamp(since, TH)
-        send(f"⚠️ ไฟที่บ้านน่าจะดับ\nมิเตอร์ขาดการติดต่อตั้งแต่ประมาณ {start:%H:%M} น.\n"
-             "(หรืออินเทอร์เน็ตบ้านหลุด)")
+        send(f"⚠️ ไฟที่น่าจะดับ\nมิเตอร์ขาดการติดต่อไปประมาณ {start:%H:%M} น.")
         state["alerted"] = True
 
 
@@ -166,7 +155,7 @@ def main():
                 evaluate(state, online, datetime.now(TH), wait, notify_back, send_line)
             finally:
                 save(state)
-        except Exception as e:  # เน็ตหลุดหรือ API ล่ม: จดไว้แล้วลองรอบหน้า
+        except Exception as e:
             log(f"ผิดพลาด: {e}")
         time.sleep(interval)
 
