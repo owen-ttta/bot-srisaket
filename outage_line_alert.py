@@ -13,6 +13,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "outage_state.json"
 TH = timezone(timedelta(hours=7))
+PLACE = "โรงไอติม ศรีสะเกษ"
 
 
 def load_env():
@@ -108,18 +109,21 @@ def save(state):
     tmp.replace(STATE_FILE)
 
 
+def stamp(dt):
+    return f"วันที่ {dt:%d/%m}/{dt.year + 543}\nเวลา {dt:%H:%M:%S}"
+
+
 def evaluate(state, online, now, wait, notify_back, send):
     ts = now.timestamp()
     if online:
         if state.get("alerted") and notify_back:
-            send(f"✅ ไฟมาแล้ว {now:%H:%M} น.\n"
-                 f"ดับไปประมาณ {(ts - state['since']) / 60:.0f} นาที")
+            send(f"ไฟการไฟฟ้า ทำงานปกติแล้ว ที่แยก {PLACE}\n{stamp(now)}")
         state.clear()
         return
     since = state.setdefault("since", ts)
     if not state.get("alerted") and ts - since >= wait:
         start = datetime.fromtimestamp(since, TH)
-        send(f"⚠️ ไฟที่น่าจะดับ\nมิเตอร์ขาดการติดต่อไปประมาณ {start:%H:%M} น.")
+        send(f"ไฟการไฟฟ้าดับ ที่แยก {PLACE}\n{stamp(start)}")
         state["alerted"] = True
 
 
