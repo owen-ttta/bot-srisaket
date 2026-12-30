@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -12,6 +13,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE_FILE = HERE / "outage_state.json"
+HISTORY_FILE = HERE / "outage_history.jsonl"
+LOCK_FILE = HERE / "outage.lock"
 TH = timezone(timedelta(hours=7))
 PLACE = "โรงไอติม ศรีสะเกษ"
 
@@ -24,6 +27,10 @@ def load_env():
             if line and not line.startswith("#") and "=" in line:
                 key, value = line.split("=", 1)
                 os.environ.setdefault(key.strip(), value.strip().strip("\"'"))
+
+
+def place():
+    return os.environ.get("PLACE") or PLACE
 
 
 def need(key):
@@ -117,14 +124,76 @@ def evaluate(state, online, now, wait, notify_back, send):
     ts = now.timestamp()
     if online:
         if state.get("alerted") and notify_back:
-            send(f"ไฟการไฟฟ้า ทำงานปกติแล้ว ที่แยก {PLACE}\n{stamp(now)}")
+            send(f"ไฟการไฟฟ้า ทำงานปกติแล้ว ที่แยก {place()}\n{stamp(now)}")
         state.clear()
         return
     since = state.setdefault("since", ts)
     if not state.get("alerted") and ts - since >= wait:
         start = datetime.fromtimestamp(since, TH)
-        send(f"ไฟการไฟฟ้าดับ ที่แยก {PLACE}\n{stamp(start)}")
+        send(f"ไฟการไฟฟ้าดับ ที่แยก {place()}\n{stamp(start)}")
         state["alerted"] = True
+
+
+def load_state():
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def add_history(start, end, alerted):
+    row = {"start": start, "end": end, "alerted": alerted}
+    with HISTORY_FILE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+
+
+def lock():
+    """กันไม่ให้เฝ้าดูซ้อนกันสองโปรแกรม (จะแจ้ง LINE ซ้ำ)"""
+    f = LOCK_FILE.open("a")
+    try:
+        import fcntl
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:  # Windows ไม่มี fcntl
+        pass
+    except OSError:
+        f.close()
+        raise RuntimeError("มีโปรแกรมเฝ้าดูทำงานอยู่แล้ว") from None
+    return f
+
+
+def watch(stop, status, log=log):
+    """เฝ้าดูจนกว่า stop จะถูก set และอัปเดตผลล่าสุดลงใน status"""
+    with lock():
+        tuya = Tuya()
+        need("LINE_TOKEN"), need("LINE_TO")
+        wait = num("OUTAGE_SECONDS", 60)
+        interval = max(10, num("POLL_SECONDS", 30))
+        notify_back = num("NOTIFY_BACK", 0) > 0
+        state = load_state()
+        log("เริ่มเฝ้าดู")
+        previous = None
+        while not stop.is_set():
+            try:
+                online = tuya.is_online()
+                now = datetime.now(TH)
+                if online != previous:
+                    log("ออนไลน์" if online else "ออฟไลน์")
+                    previous = online
+                status.update(online=online, checked=now.timestamp())
+                before = dict(state)
+                try:
+                    evaluate(state, online, now, wait, notify_back, send_line)
+                finally:
+                    save(state)
+                    status.update(since=state.get("since"), alerted=bool(state.get("alerted")))
+                if online and "since" in before:
+                    add_history(before["since"], now.timestamp(), bool(before.get("alerted")))
+                status["error"] = None
+            except Exception as e:
+                status["error"] = str(e)
+                log(f"ผิดพลาด: {e}")
+            stop.wait(interval)
 
 
 def main():
@@ -133,35 +202,11 @@ def main():
     if command == "test":
         send_line("✅ ทดสอบ: เชื่อม LINE สำเร็จ")
         return print("ส่งแล้ว เช็กใน LINE ได้เลย")
-    tuya = Tuya()
     if command == "check":
-        return print("ออนไลน์" if tuya.is_online() else "ออฟไลน์")
+        return print("ออนไลน์" if Tuya().is_online() else "ออฟไลน์")
     if command != "run":
-        sys.exit(__doc__)
-
-    need("LINE_TOKEN"), need("LINE_TO")
-    wait = num("OUTAGE_SECONDS", 60)
-    interval = max(10, num("POLL_SECONDS", 30))
-    notify_back = num("NOTIFY_BACK", 0) > 0
-    try:
-        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
-    log("เริ่มเฝ้าดู")
-    previous = None
-    while True:
-        try:
-            online = tuya.is_online()
-            if online != previous:
-                log("ออนไลน์" if online else "ออฟไลน์")
-                previous = online
-            try:
-                evaluate(state, online, datetime.now(TH), wait, notify_back, send_line)
-            finally:
-                save(state)
-        except Exception as e:
-            log(f"ผิดพลาด: {e}")
-        time.sleep(interval)
+        sys.exit("วิธีใช้: python3 outage_line_alert.py [run|test|check]")
+    watch(threading.Event(), {})
 
 
 if __name__ == "__main__":

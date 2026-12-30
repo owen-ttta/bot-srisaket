@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>จัดการบอทแจ้งไฟดับ</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f3f5f6, #14191c); --panel: light-dark(#fff, #1d2428);
+  --text: light-dark(#1b2529, #e6ecee); --muted: light-dark(#5a686e, #9aa8ae);
+  --line: light-dark(#d8dfe2, #333d42); --accent: light-dark(#0b6477, #6cc5d8);
+  --on-accent: light-dark(#fff, #0d2027);
+  --ok: light-dark(#1b7043, #6fcf97); --bad: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 "Sukhumvit Set", "Noto Sans Thai", "Leelawadee UI", system-ui, sans-serif; }
+main { max-width: 880px; margin: auto; padding: 24px 16px 64px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+h1 { font-size: 1.15rem; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 12px; }
+nav { display: flex; gap: 4px; }
+nav button { border-color: transparent; background: none; color: var(--muted); }
+nav button[aria-current=page] { color: var(--accent); border-color: var(--accent); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 20px; margin-top: 16px; }
+button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 7px; }
+button { padding: 7px 14px; background: var(--panel); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled { opacity: .55; cursor: wait; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#state { font-size: 2.2rem; font-weight: 700; line-height: 1.35; margin: 0; }
+#state.ok { color: var(--ok); } #state.bad { color: var(--bad); }
+.muted { color: var(--muted); font-size: .92rem; }
+.error { color: var(--bad); overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: .9rem; }
+#logs { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; font-size: .92rem; }
+#logs li { display: flex; gap: 14px; padding: 3px 0; overflow-wrap: anywhere; }
+#logs time { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
+label { display: block; font-weight: 500; }
+label input:not([type=checkbox]) { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; background: var(--bg); font-weight: 400; }
+label .muted { display: block; font-weight: 400; margin-top: 2px; }
+.check { display: flex; gap: 10px; align-items: center; margin-top: 16px; }
+.check input { width: 18px; height: 18px; accent-color: var(--accent); }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content;
+  max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 8px; background: var(--text);
+  color: var(--bg); overflow-wrap: anywhere; }
+#toast.bad { background: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>บอทแจ้งไฟดับ <span id="place"></span></h1>
+    <nav>
+      <button data-tab="overview" aria-current="page">ภาพรวม</button>
+      <button data-tab="settings">ตั้งค่า</button>
+    </nav>
+  </header>
+
+  <div id="overview">
+    <section>
+      <p id="state">กำลังโหลด</p>
+      <div id="detail" class="muted"></div>
+      <div id="error" class="error" role="alert"></div>
+      <div class="actions">
+        <button id="toggle" class="primary" disabled>เริ่มเฝ้าดู</button>
+        <button data-action="check">เช็กอุปกรณ์ตอนนี้</button>
+        <button data-action="test-line">ส่งข้อความทดสอบไป LINE</button>
+      </div>
+    </section>
+    <section>
+      <h2>ประวัติไฟดับ</h2>
+      <p id="no-history" class="muted">ยังไม่มีประวัติ รายการจะขึ้นเมื่อไฟกลับมาหลังดับ</p>
+      <div class="scroll"><table id="history" hidden>
+        <thead><tr><th>เริ่มดับ</th><th>ไฟกลับมา</th><th>นาน</th><th>แจ้ง LINE</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+    <section>
+      <h2>บันทึกการทำงาน</h2>
+      <p id="no-logs" class="muted">ยังไม่มีบันทึกตั้งแต่เปิดโปรแกรม</p>
+      <ul id="logs"></ul>
+    </section>
+  </div>
+
+  <form id="settings" hidden>
+    <section>
+      <h2>การแจ้งเตือน</h2>
+      <div class="grid">
+        <label>ชื่อสถานที่<input name="PLACE" required><span class="muted">แสดงในข้อความแจ้งเตือน</span></label>
+        <label>ออฟไลน์นานกี่วินาทีจึงแจ้ง<input name="OUTAGE_SECONDS" type="number" min="0" max="86400" required></label>
+        <label>เช็กทุกกี่วินาที<input name="POLL_SECONDS" type="number" min="10" max="3600" required><span class="muted">ถ้าโควตา Tuya ไม่พอ ให้เพิ่มเป็น 60</span></label>
+      </div>
+      <label class="check"><input name="NOTIFY_BACK" type="checkbox">แจ้งตอนไฟกลับมาด้วย</label>
+    </section>
+    <section>
+      <h2>LINE</h2>
+      <div class="grid">
+        <label>Channel access token<input name="LINE_TOKEN" type="password" autocomplete="new-password"><span class="muted" data-secret="LINE_TOKEN"></span></label>
+        <label>ผู้รับ (LINE_TO)<input name="LINE_TO" autocomplete="off"><span class="muted">User ID ขึ้นต้นด้วย U หรือ Group ID ขึ้นต้นด้วย C</span></label>
+      </div>
+    </section>
+    <section>
+      <h2>Tuya</h2>
+      <div class="grid">
+        <label>Endpoint<input name="TUYA_ENDPOINT" type="url"><span class="muted">ต้องตรงกับ Data Center ของโปรเจกต์</span></label>
+        <label>Device ID<input name="TUYA_DEVICE_ID" autocomplete="off"></label>
+        <label>Client ID<input name="TUYA_CLIENT_ID" autocomplete="off"></label>
+        <label>Client secret<input name="TUYA_CLIENT_SECRET" type="password" autocomplete="new-password"><span class="muted" data-secret="TUYA_CLIENT_SECRET"></span></label>
+      </div>
+    </section>
+    <div class="actions"><button class="primary">บันทึกการตั้งค่า</button></div>
+  </form>
+</main>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const form = $("settings");
+const dateTime = ts => new Date(ts * 1000).toLocaleString("th-TH", {dateStyle: "medium", timeStyle: "medium", timeZone: "Asia/Bangkok"});
+const clock = ts => new Date(ts * 1000).toLocaleTimeString("th-TH", {timeZone: "Asia/Bangkok"});
+let running = false, loaded = {}, toastTimer;
+
+function duration(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return [h && h + " ชม.", m && m + " นาที", !h && (s || !m) && s + " วินาที"].filter(Boolean).join(" ");
+}
+function toast(text, bad) {
+  $("toast").textContent = text;
+  $("toast").className = bad ? "bad" : "";
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").hidden = true, bad ? 8000 : 4000);
+}
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch("/api/" + path, body && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  } catch { throw new Error("ติดต่อโปรแกรมไม่ได้ ตรวจว่า admin_ui.py ยังเปิดอยู่"); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+async function act(button, path, body = {}) {
+  button.disabled = true;
+  try { toast((await api(path, body)).message); return true; }
+  catch (e) { toast(e.message, true); return false; }
+  finally { button.disabled = false; refresh(); }
+}
+
+function render(s) {
+  running = s.running;
+  let text = "ยังไม่ได้เฝ้าดู", kind = "", detail = "กดเริ่มเฝ้าดูเพื่อให้บอทแจ้งเตือนเมื่อไฟดับ";
+  if (s.missing.length) detail = "ต้องใส่ค่าในหน้าตั้งค่าก่อน: " + s.missing.join(", ");
+  if (running) {
+    detail = s.checked ? "เช็กล่าสุด " + clock(s.checked) : "";
+    if (s.online === undefined) text = s.error ? "เช็กอุปกรณ์ไม่ได้" : "กำลังเช็กอุปกรณ์";
+    else if (s.online) { text = "ไฟปกติ"; kind = "ok"; }
+    else {
+      text = s.alerted ? "ไฟดับ" : "อุปกรณ์ออฟไลน์"; kind = "bad";
+      if (s.since) detail = `ตั้งแต่ ${dateTime(s.since)} (${duration(s.now - s.since)}) ` + (s.alerted ? "แจ้ง LINE แล้ว" : "ยังไม่แจ้ง LINE");
+    }
+  }
+  $("state").textContent = text;
+  $("state").className = kind;
+  $("detail").textContent = detail;
+  $("error").textContent = s.error || "";
+  $("place").textContent = s.place;
+  $("toggle").textContent = running ? "หยุดเฝ้าดู" : "เริ่มเฝ้าดู";
+  $("toggle").className = running ? "" : "primary";
+
+  $("history").hidden = !s.history.length;
+  $("no-history").hidden = !!s.history.length;
+  $("history").tBodies[0].replaceChildren(...s.history.map(r => {
+    const tr = document.createElement("tr");
+    for (const v of [dateTime(r.start), dateTime(r.end), duration(r.end - r.start), r.alerted ? "แจ้งแล้ว" : "ไม่ได้แจ้ง"])
+      tr.insertCell().textContent = v;
+    return tr;
+  }));
+  $("no-logs").hidden = !!s.logs.length;
+  $("logs").replaceChildren(...s.logs.map(l => {
+    const li = document.createElement("li"), t = document.createElement("time"), span = document.createElement("span");
+    t.textContent = clock(l.time); span.textContent = l.text;
+    li.append(t, span);
+    return li;
+  }));
+}
+async function refresh() {
+  try { render(await api("status")); if (!$("toggle").dataset.busy) $("toggle").disabled = false; }
+  catch (e) {
+    $("state").textContent = "ขาดการเชื่อมต่อ"; $("state").className = "bad";
+    $("detail").textContent = ""; $("error").textContent = e.message;
+  }
+}
+async function loadSettings() {
+  try {
+    const s = await api("settings");
+    loaded = s.values;
+    for (const [k, v] of Object.entries(s.values)) {
+      if (k === "NOTIFY_BACK") form.elements[k].checked = Number(v) > 0;
+      else form.elements[k].value = v;
+    }
+    for (const el of form.querySelectorAll("[data-secret]")) {
+      form.elements[el.dataset.secret].value = "";
+      el.textContent = s.secrets[el.dataset.secret] ? "ตั้งค่าไว้แล้ว เว้นว่างเพื่อใช้ค่าเดิม" : "ยังไม่ได้ใส่ค่า";
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+$("toggle").onclick = async e => {
+  const b = e.currentTarget;
+  b.dataset.busy = "1";
+  await act(b, running ? "stop" : "start");
+  delete b.dataset.busy;
+};
+for (const b of document.querySelectorAll("[data-action]")) b.onclick = () => act(b, b.dataset.action);
+for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => {
+  for (const o of document.querySelectorAll("[data-tab]")) {
+    $(o.dataset.tab).hidden = o !== b;
+    o === b ? o.setAttribute("aria-current", "page") : o.removeAttribute("aria-current");
+  }
+  if (b.dataset.tab === "settings") loadSettings();
+};
+form.onsubmit = async e => {
+  e.preventDefault();
+  const body = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    const v = el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value.trim();
+    if (v !== (loaded[el.name] ?? "")) body[el.name] = v;
+  }
+  if (await act(e.submitter || form.querySelector("button"), "settings", body)) loadSettings();
+};
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>

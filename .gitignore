@@ -2,3 +2,5 @@
 outage_state.json
 outage_state.tmp
 __pycache__/
+outage_history.jsonl
+outage.lock
