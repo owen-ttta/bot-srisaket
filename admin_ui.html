@@ -37,6 +37,11 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 #state.ok { color: var(--ok); } #state.bad { color: var(--bad); }
 .muted { color: var(--muted); font-size: .92rem; }
 .error { color: var(--bad); overflow-wrap: anywhere; }
+#channels { margin: 14px 0 0; }
+#channels div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+#channels dt { flex: 1 1 150px; font-weight: 500; }
+#channels dd { margin: 0; font-variant-numeric: tabular-nums; }
+#channels .on { color: var(--ok); font-weight: 700; } #channels .off { color: var(--bad); font-weight: 700; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -71,10 +76,11 @@ label .muted { display: block; font-weight: 400; margin-top: 2px; }
     <section>
       <p id="state">กำลังโหลด</p>
       <div id="detail" class="muted"></div>
+      <dl id="channels" hidden></dl>
       <div id="error" class="error" role="alert"></div>
       <div class="actions">
         <button id="toggle" class="primary" disabled>เริ่มเฝ้าดู</button>
-        <button data-action="check">เช็กอุปกรณ์ตอนนี้</button>
+        <button data-action="check">เช็กไฟตอนนี้</button>
         <button data-action="test-line">ส่งข้อความทดสอบไป LINE</button>
       </div>
     </section>
@@ -82,7 +88,7 @@ label .muted { display: block; font-weight: 400; margin-top: 2px; }
       <h2>ประวัติไฟดับ</h2>
       <p id="no-history" class="muted">ยังไม่มีประวัติ รายการจะขึ้นเมื่อไฟกลับมาหลังดับ</p>
       <div class="scroll"><table id="history" hidden>
-        <thead><tr><th>เริ่มดับ</th><th>ไฟกลับมา</th><th>นาน</th><th>แจ้ง LINE</th></tr></thead>
+        <thead><tr><th>จุดวัด</th><th>เริ่มดับ</th><th>ไฟกลับมา</th><th>นาน</th><th>แจ้ง LINE</th></tr></thead>
         <tbody></tbody>
       </table></div>
     </section>
@@ -98,8 +104,14 @@ label .muted { display: block; font-weight: 400; margin-top: 2px; }
       <h2>การแจ้งเตือน</h2>
       <div class="grid">
         <label>ชื่อสถานที่<input name="PLACE" required><span class="muted">แสดงในข้อความแจ้งเตือน</span></label>
-        <label>ออฟไลน์นานกี่วินาทีจึงแจ้ง<input name="OUTAGE_SECONDS" type="number" min="0" max="86400" required></label>
-        <label>เช็กทุกกี่วินาที<input name="POLL_SECONDS" type="number" min="10" max="3600" required><span class="muted">ถ้าโควตา Tuya ไม่พอ ให้เพิ่มเป็น 60</span></label>
+        <label>ไฟไม่มานานกี่วินาทีจึงแจ้ง<input name="OUTAGE_SECONDS" type="number" min="0" max="86400" required></label>
+        <label>เช็กถี่ที่สุดทุกกี่วินาที<input name="POLL_SECONDS" type="number" min="10" max="3600" required><span class="muted">บอทจะช้าลงเองให้โควตา Tuya พอถึงสิ้นเดือน</span></label>
+      </div>
+      <div class="grid" style="margin-top:16px">
+        <label>ช่อง A<input name="NAME_A" required></label>
+        <label>ช่อง B<input name="NAME_B" required></label>
+        <label>ช่อง C<input name="NAME_C" required></label>
+        <label>ต่ำกว่ากี่แอมป์ถือว่าไฟไม่มา<input name="AMP_MIN" type="number" min="0.02" max="80" step="0.01" required></label>
       </div>
       <label class="check"><input name="NOTIFY_BACK" type="checkbox">แจ้งตอนไฟกลับมาด้วย</label>
     </section>
@@ -159,23 +171,46 @@ async function act(button, path, body = {}) {
   finally { button.disabled = false; refresh(); }
 }
 
+const downText = (s, key) => {
+  const d = s.down[key];
+  return `ตั้งแต่ ${dateTime(d.since)} (${duration(s.now - d.since)}) ${d.alerted ? "แจ้ง LINE แล้ว" : "ยังไม่แจ้ง LINE"}`;
+};
+function renderChannels(s) {
+  $("channels").hidden = !(s.running && s.online);
+  if ($("channels").hidden) return;
+  $("channels").replaceChildren(...Object.entries(s.names).map(([k, name]) => {
+    const row = document.createElement("div"), on = s.amps[k] >= s.amp_min;
+    const add = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; row.append(e); };
+    add("dt", name);
+    if (s.down?.[k]) add("dd", downText(s, k), "muted");
+    add("dd", s.amps[k].toFixed(2) + " A", "muted");
+    add("dd", on ? "ไฟมา" : "ไฟไม่มา", on ? "on" : "off");
+    return row;
+  }));
+}
+
 function render(s) {
   running = s.running;
   let text = "ยังไม่ได้เฝ้าดู", kind = "", detail = "กดเริ่มเฝ้าดูเพื่อให้บอทแจ้งเตือนเมื่อไฟดับ";
   if (s.missing.length) detail = "ต้องใส่ค่าในหน้าตั้งค่าก่อน: " + s.missing.join(", ");
   if (running) {
-    detail = s.checked ? "เช็กล่าสุด " + clock(s.checked) : "";
+    detail = s.checked ? "เช็กล่าสุด " + clock(s.checked) + (s.interval ? ` · เช็กทุก ${Math.round(s.interval)} วินาที` : "") : "";
     if (s.online === undefined) text = s.error ? "เช็กอุปกรณ์ไม่ได้" : "กำลังเช็กอุปกรณ์";
-    else if (s.online) { text = "ไฟปกติ"; kind = "ok"; }
+    else if (s.online) {
+      const off = Object.keys(s.names).filter(k => s.amps[k] < s.amp_min);
+      text = off.length ? off.map(k => s.names[k]).join(", ") + " ไม่มา" : "ไฟมาครบทุกจุด";
+      kind = off.length ? "bad" : "ok";
+    }
     else {
-      text = s.alerted ? "ไฟดับ" : "อุปกรณ์ออฟไลน์"; kind = "bad";
-      if (s.since) detail = `ตั้งแต่ ${dateTime(s.since)} (${duration(s.now - s.since)}) ` + (s.alerted ? "แจ้ง LINE แล้ว" : "ยังไม่แจ้ง LINE");
+      text = "อุปกรณ์วัดไฟออฟไลน์"; kind = "bad";
+      if (s.down?.device) detail = "ไฟอาจดับหรือเน็ตหลุด " + downText(s, "device");
     }
   }
   $("state").textContent = text;
   $("state").className = kind;
   $("detail").textContent = detail;
   $("error").textContent = s.error || "";
+  renderChannels(s);
   $("place").textContent = s.place;
   $("toggle").textContent = running ? "หยุดเฝ้าดู" : "เริ่มเฝ้าดู";
   $("toggle").className = running ? "" : "primary";
@@ -184,7 +219,7 @@ function render(s) {
   $("no-history").hidden = !!s.history.length;
   $("history").tBodies[0].replaceChildren(...s.history.map(r => {
     const tr = document.createElement("tr");
-    for (const v of [dateTime(r.start), dateTime(r.end), duration(r.end - r.start), r.alerted ? "แจ้งแล้ว" : "ไม่ได้แจ้ง"])
+    for (const v of [s.names[r.key] || "อุปกรณ์วัดไฟออฟไลน์", dateTime(r.start), dateTime(r.end), duration(r.end - r.start), r.alerted ? "แจ้งแล้ว" : "ไม่ได้แจ้ง"])
       tr.insertCell().textContent = v;
     return tr;
   }));

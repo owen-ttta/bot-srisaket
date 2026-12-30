@@ -4,3 +4,4 @@ outage_state.tmp
 __pycache__/
 outage_history.jsonl
 outage.lock
+tuya_usage.json

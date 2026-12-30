@@ -28,8 +28,9 @@ PAGE = bot.HERE / "admin_ui.html"
 SECRETS = ("TUYA_CLIENT_SECRET", "LINE_TOKEN")  # ไม่ส่งค่ากลับไปที่เบราว์เซอร์
 REQUIRED = ("TUYA_ENDPOINT", "TUYA_CLIENT_ID", "TUYA_CLIENT_SECRET", "TUYA_DEVICE_ID",
             "LINE_TOKEN", "LINE_TO")
-DEFAULTS = {"PLACE": bot.PLACE, "OUTAGE_SECONDS": "60", "POLL_SECONDS": "30", "NOTIFY_BACK": "0"}
-RANGES = {"OUTAGE_SECONDS": (0, 86400), "POLL_SECONDS": (10, 3600)}
+DEFAULTS = {"PLACE": bot.PLACE, **{"NAME_" + k: v for k, v in bot.CHANNELS.items()},
+            "AMP_MIN": "0.1", "OUTAGE_SECONDS": "10", "POLL_SECONDS": "10", "NOTIFY_BACK": "0"}
+RANGES = {"AMP_MIN": (0.02, 80), "OUTAGE_SECONDS": (0, 86400), "POLL_SECONDS": (10, 3600)}
 KEYS = REQUIRED + tuple(DEFAULTS)
 
 logs = deque(maxlen=100)
@@ -165,13 +166,13 @@ def stop(_):
 
 
 def check(_):
-    online = bot.Tuya().is_online()
-    log("เช็กอุปกรณ์: " + ("ออนไลน์" if online else "ออฟไลน์"))
-    return "อุปกรณ์ออนไลน์ มีไฟ" if online else "อุปกรณ์ออฟไลน์"
+    text = bot.describe(bot.Tuya().currents()).replace("\n", ", ")
+    log("เช็กไฟ: " + text)
+    return text
 
 
 def test_line(_):
-    bot.send_line("✅ ทดสอบ: เชื่อม LINE สำเร็จ")
+    bot.send_test()
     log("ส่งข้อความทดสอบไป LINE")
     return "ส่งข้อความทดสอบแล้ว เช็กใน LINE ได้เลย"
 
@@ -197,7 +198,8 @@ def history():
 
 def get_status():
     return {"now": time.time(), "running": monitor.running(), **monitor.status,
-            "place": bot.place(), "missing": [k for k in REQUIRED if not os.environ.get(k)],
+            "place": bot.place(), "names": {k: bot.channel_name(k) for k in bot.CHANNELS},
+            "amp_min": bot.num("AMP_MIN", 0.1), "missing": [k for k in REQUIRED if not os.environ.get(k)],
             "history": history(), "logs": list(logs)[::-1]}
 
 
