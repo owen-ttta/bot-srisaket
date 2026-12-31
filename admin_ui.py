@@ -28,7 +28,7 @@ PAGE = bot.HERE / "admin_ui.html"
 SECRETS = ("TUYA_CLIENT_SECRET", "LINE_TOKEN")  # ไม่ส่งค่ากลับไปที่เบราว์เซอร์
 REQUIRED = ("TUYA_ENDPOINT", "TUYA_CLIENT_ID", "TUYA_CLIENT_SECRET", "TUYA_DEVICE_ID",
             "LINE_TOKEN", "LINE_TO")
-DEFAULTS = {"PLACE": bot.PLACE, **{"NAME_" + k: v for k, v in bot.CHANNELS.items()},
+DEFAULTS = {"PLACE": bot.PLACE, "TUYA_DEVICE_ID2": "", **{"NAME_" + k: v for k, v in bot.CHANNELS.items()},
             "AMP_MIN": "0.1", "OUTAGE_SECONDS": "10", "POLL_SECONDS": "10", "NOTIFY_BACK": "0"}
 RANGES = {"AMP_MIN": (0.02, 80), "OUTAGE_SECONDS": (0, 86400), "POLL_SECONDS": (10, 3600)}
 KEYS = REQUIRED + tuple(DEFAULTS)
@@ -100,7 +100,7 @@ def clean(values):
             continue  # เว้นว่าง = ใช้ค่าเดิม
         if value == (os.environ.get(key) or DEFAULTS.get(key, "")):
             continue
-        if not value:
+        if not value and key != "TUYA_DEVICE_ID2":
             raise BadRequest(f"{key} ห้ามเว้นว่าง")
         if key in RANGES:
             low, high = RANGES[key]
@@ -146,7 +146,7 @@ def save_settings(values):
     monitor.stop()
     write_env(changes)
     os.environ.update(changes)
-    if "TUYA_DEVICE_ID" in changes:
+    if {"TUYA_DEVICE_ID", "TUYA_DEVICE_ID2"} & set(changes):
         bot.STATE_FILE.unlink(missing_ok=True)  # สถานะค้างเป็นของอุปกรณ์ตัวเก่า
     log("บันทึกการตั้งค่า: " + ", ".join(changes))
     if was_running:
@@ -166,7 +166,7 @@ def stop(_):
 
 
 def check(_):
-    text = bot.describe(bot.Tuya().currents()).replace("\n", ", ")
+    text = bot.check_all().replace("\n", ", ")
     log("เช็กไฟ: " + text)
     return text
 
@@ -198,8 +198,9 @@ def history():
 
 def get_status():
     return {"now": time.time(), "running": monitor.running(), **monitor.status,
-            "place": bot.place(), "names": {k: bot.channel_name(k) for k in bot.CHANNELS},
-            "amp_min": bot.num("AMP_MIN", 0.1), "missing": [k for k in REQUIRED if not os.environ.get(k)],
+            "place": bot.place(), "names": {k: bot.channel_name(k) for k in bot.channels()},
+            "meters": {m: bot.METERS[m]["name"] for m in bot.METERS}, "faults": bot.FAULTS,
+            "volt_min": bot.VOLT_MIN, "small": list(bot.METERS[bot.DEVICE2]["amps"]), "amp_min": bot.num("AMP_MIN", 0.1), "missing": [k for k in REQUIRED if not os.environ.get(k)],
             "history": history(), "logs": list(logs)[::-1]}
 
 

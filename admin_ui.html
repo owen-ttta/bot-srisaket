@@ -108,9 +108,12 @@ label .muted { display: block; font-weight: 400; margin-top: 2px; }
         <label>เช็กถี่ที่สุดทุกกี่วินาที<input name="POLL_SECONDS" type="number" min="10" max="3600" required><span class="muted">บอทจะช้าลงเองให้โควตา Tuya พอถึงสิ้นเดือน</span></label>
       </div>
       <div class="grid" style="margin-top:16px">
-        <label>ช่อง A<input name="NAME_A" required></label>
-        <label>ช่อง B<input name="NAME_B" required></label>
-        <label>ช่อง C<input name="NAME_C" required></label>
+        <label>ตัวใหญ่ ช่อง A<input name="NAME_A" required></label>
+        <label>ตัวใหญ่ ช่อง B<input name="NAME_B" required></label>
+        <label>ตัวใหญ่ ช่อง C<input name="NAME_C" required></label>
+        <label>ตัวเล็ก ช่อง A<input name="NAME_A2" required></label>
+        <label>ตัวเล็ก ช่อง B<input name="NAME_B2" required></label>
+        <label>ตัวเล็ก ช่อง C<input name="NAME_C2" required></label>
         <label>ต่ำกว่ากี่แอมป์ถือว่าไฟไม่มา<input name="AMP_MIN" type="number" min="0.02" max="80" step="0.01" required></label>
       </div>
       <label class="check"><input name="NOTIFY_BACK" type="checkbox">แจ้งตอนไฟกลับมาด้วย</label>
@@ -126,7 +129,8 @@ label .muted { display: block; font-weight: 400; margin-top: 2px; }
       <h2>Tuya</h2>
       <div class="grid">
         <label>Endpoint<input name="TUYA_ENDPOINT" type="url"><span class="muted">ต้องตรงกับ Data Center ของโปรเจกต์</span></label>
-        <label>Device ID<input name="TUYA_DEVICE_ID" autocomplete="off"></label>
+        <label>Device ID ตัวใหญ่ (PC321)<input name="TUYA_DEVICE_ID" autocomplete="off"></label>
+        <label>Device ID ตัวเล็ก (PC473)<input name="TUYA_DEVICE_ID2" autocomplete="off"><span class="muted">เว้นว่างได้ถ้าไม่มี</span></label>
         <label>Client ID<input name="TUYA_CLIENT_ID" autocomplete="off"></label>
         <label>Client secret<input name="TUYA_CLIENT_SECRET" type="password" autocomplete="new-password"><span class="muted" data-secret="TUYA_CLIENT_SECRET"></span></label>
       </div>
@@ -171,6 +175,8 @@ async function act(button, path, body = {}) {
   finally { button.disabled = false; refresh(); }
 }
 
+// ตัวใหญ่ดูกระแส ตัวเล็กดูแรงดัน
+const isOn = (s, k) => s.small.includes(k) ? s.volts[k] >= s.volt_min : s.amps[k] >= s.amp_min;
 const downText = (s, key) => {
   const d = s.down[key];
   return `ตั้งแต่ ${dateTime(d.since)} (${duration(s.now - d.since)}) ${d.alerted ? "แจ้ง LINE แล้ว" : "ยังไม่แจ้ง LINE"}`;
@@ -179,11 +185,12 @@ function renderChannels(s) {
   $("channels").hidden = !(s.running && s.online);
   if ($("channels").hidden) return;
   $("channels").replaceChildren(...Object.entries(s.names).map(([k, name]) => {
-    const row = document.createElement("div"), on = s.amps[k] >= s.amp_min;
+    const row = document.createElement("div"), v = s.amps[k], on = isOn(s, k);
     const add = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; row.append(e); };
     add("dt", name);
     if (s.down?.[k]) add("dd", downText(s, k), "muted");
-    add("dd", s.amps[k].toFixed(2) + " A", "muted");
+    if (v === undefined) { add("dd", "ไม่มีข้อมูล", "muted"); return row; }
+    add("dd", (s.small.includes(k) ? s.volts[k].toFixed(0) + " V · " : "") + v.toFixed(2) + " A", "muted");
     add("dd", on ? "ไฟมา" : "ไฟไม่มา", on ? "on" : "off");
     return row;
   }));
@@ -197,9 +204,11 @@ function render(s) {
     detail = s.checked ? "เช็กล่าสุด " + clock(s.checked) + (s.interval ? ` · เช็กทุก ${Math.round(s.interval)} วินาที` : "") : "";
     if (s.online === undefined) text = s.error ? "เช็กอุปกรณ์ไม่ได้" : "กำลังเช็กอุปกรณ์";
     else if (s.online) {
-      const off = Object.keys(s.names).filter(k => s.amps[k] < s.amp_min);
-      text = off.length ? off.map(k => s.names[k]).join(", ") + " ไม่มา" : "ไฟมาครบทุกจุด";
-      kind = off.length ? "bad" : "ok";
+      const off = Object.keys(s.names).filter(k => s.amps[k] !== undefined && !s.small.includes(k) && !isOn(s, k));
+      const fault = s.down?.path && s.faults[s.down.path.where];
+      const lost = Object.keys(s.meters).filter(m => s.down?.[m]);
+      text = [off.length && off.map(k => s.names[k]).join(", ") + " ไม่มา", fault, ...lost.map(m => s.meters[m] + "ออฟไลน์")].filter(Boolean).join(" / ") || "ไฟมาครบทุกจุด";
+      kind = off.length || fault || lost.length ? "bad" : "ok";
     }
     else {
       text = "อุปกรณ์วัดไฟออฟไลน์"; kind = "bad";
@@ -219,7 +228,7 @@ function render(s) {
   $("no-history").hidden = !!s.history.length;
   $("history").tBodies[0].replaceChildren(...s.history.map(r => {
     const tr = document.createElement("tr");
-    for (const v of [s.names[r.key] || "อุปกรณ์วัดไฟออฟไลน์", dateTime(r.start), dateTime(r.end), duration(r.end - r.start), r.alerted ? "แจ้งแล้ว" : "ไม่ได้แจ้ง"])
+    for (const v of [s.names[r.key] || s.faults[r.key] || (s.meters[r.key] || "อุปกรณ์วัดไฟ") + "ออฟไลน์", dateTime(r.start), dateTime(r.end), duration(r.end - r.start), r.alerted ? "แจ้งแล้ว" : "ไม่ได้แจ้ง"])
       tr.insertCell().textContent = v;
     return tr;
   }));
