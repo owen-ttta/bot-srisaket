@@ -255,11 +255,20 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "ไม่พบหน้านี้"})
 
+    def is_agent(self):
+        token = os.environ.get("METER_TOKEN", "")
+        got = (self.headers.get("Authorization") or "").encode("utf-8", "replace")
+        if len(token) >= 32 and hmac.compare_digest(got, b"Bearer " + token.encode()):
+            return True
+        self.reply(401, {"error": "ไม่อนุญาต"})
+        return False
+
     def do_POST(self):
-        if not self.allowed():
+        from_agent = self.path == "/api/meters"  # IRIV ใช้ token แยก สั่งอย่างอื่นไม่ได้
+        if not (self.is_agent() if from_agent else self.allowed()):
             return
         action = ACTIONS.get(self.path)
-        if not action:
+        if not action and not from_agent:
             return self.reply(404, {"error": "ไม่พบคำสั่งนี้"})
         if self.headers.get("Content-Type") != "application/json":
             return self.reply(415, {"error": "ต้องส่งเป็น JSON"})
@@ -270,6 +279,12 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
         except ValueError:
             return self.reply(400, {"error": "ข้อมูลไม่ถูกต้อง"})
+        if from_agent:
+            try:
+                bot.Agent.receive(data)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                return self.reply(400, {"error": "ข้อมูลไม่ถูกต้อง"})
+            return self.reply(200, {})
         try:
             with busy:
                 message = action(data)

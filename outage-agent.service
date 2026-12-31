@@ -1,0 +1,22 @@
+[Unit]
+Description=Read power meters over LAN for the outage alert bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/outage-agent
+ExecStart=/home/pi/outage-agent/venv/bin/python meter_agent.py
+Restart=always
+RestartSec=10
+# ใช้เพิ่มเส้นทางไปมิเตอร์เท่านั้น ไม่ได้รันเป็น root
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+# ไม่ให้แย่งทรัพยากรระบบไฟจราจร
+Nice=10
+CPUQuota=25%
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

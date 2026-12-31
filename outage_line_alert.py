@@ -43,6 +43,8 @@ FAULTS = {
     "load": "ไฟขาดหลังเบรกเกอร์ (เบรกเกอร์ยังมีไฟ แต่ไม่มีกระแสเข้าตู้)",
 }
 VOLT_MIN = 100
+AGENT_SECONDS = 20  # IRIV ส่งค่าทุก 2 วินาที เงียบเกินนี้ถือว่าหลุด
+AGENT_EVERY = 2
 SECOND_EVERY = 5  # เมื่อโควตาจำกัด เช็กมิเตอร์ตัวที่สองทุกกี่รอบ
 BLIND_SECONDS = 600  # เช็ก Tuya ไม่ได้นานแค่นี้จึงแจ้งกลุ่ม
 FAST_SECONDS = 5  # เช็กถี่ขึ้นระหว่างรอยืนยันว่าไฟดับ
@@ -138,6 +140,8 @@ def pace(fastest, now, calls, load=1):
 
 
 class Tuya:
+    blind_seconds, blind_text = BLIND_SECONDS, "ติดต่อ Tuya ไม่ได้"
+
     def __init__(self):
         self.base = need("TUYA_ENDPOINT").rstrip("/")
         self.cid = need("TUYA_CLIENT_ID")
@@ -203,6 +207,44 @@ class Tuya:
             raise RuntimeError("Tuya ไม่ได้ส่งค่ากระแสมา") from None
 
 
+class Agent:
+    """ค่าที่ IRIV อ่านจากมิเตอร์ผ่านวงแลนแล้วส่งมา (ไม่ใช้ Tuya Cloud)"""
+    blind_seconds, blind_text = 60, "IRIV ขาดการติดต่อ ไฟหรือเน็ตที่ตู้อาจดับ"
+    received, readings = 0, {}  # ใช้ร่วมกันทั้งโปรแกรม
+
+    def __init__(self):
+        self.volts, self.last_report = {}, {}
+
+    @classmethod
+    def receive(cls, data):
+        now, readings = time.time(), dict(cls.readings)
+        for meter, row in data.items():
+            volts, amps = ([float(x) for x in row[k]] for k in ("volts", "amps"))
+            age = float(row["age"])
+            if meter not in METERS or len(volts) != 3 or len(amps) != 3 or not 0 <= age < 1e9:
+                raise ValueError(meter)
+            readings[meter] = (now - age, volts, amps)
+        cls.readings, cls.received = readings, now
+
+    def currents(self, meter=DEVICE):
+        if time.time() - self.received > AGENT_SECONDS:
+            raise RuntimeError("IRIV ไม่ได้ส่งค่ามา")
+        keys = METERS[meter]["amps"]
+        last, volts, amps = self.readings.get(meter, (0, None, None))
+        self.last_report[meter] = last
+        if time.time() - last > AGENT_SECONDS:
+            return None
+        self.volts[meter] = dict(zip(keys, volts))
+        if meter == DEVICE and max(volts) < VOLT_MIN:  # ไฟเลี้ยงมิเตอร์กำลังจะหมด
+            return None
+        return dict(zip(keys, amps))
+
+
+def source():
+    """ตั้ง METER_TOKEN ไว้ = รับค่าจาก IRIV ถ้าไม่ตั้ง = อ่านจาก Tuya Cloud"""
+    return Agent() if os.environ.get("METER_TOKEN") else Tuya()
+
+
 def describe(amps, meter=DEVICE, volts=None):
     if amps is None:
         return METERS[meter]["name"] + "ออฟไลน์"
@@ -216,8 +258,8 @@ def describe(amps, meter=DEVICE, volts=None):
 
 
 def check_all():
-    tuya = Tuya()
-    return "\n".join(describe(tuya.currents(m), m, tuya.volts.get(m)) for m in meters())
+    src = source()
+    return "\n".join(describe(src.currents(m), m, src.volts.get(m)) for m in meters())
 
 
 def send_test():
@@ -318,11 +360,11 @@ def evaluate_path(state, fault, now, wait, notify_back, send, record, main_on=No
         item["alerted"] = True
 
 
-def blind(since, alerted, now, send):
-    """แจ้งครั้งเดียวเมื่อเช็ก Tuya ไม่ได้นาน ไม่อย่างนั้นกลุ่มจะนึกว่าไฟปกติ"""
-    if alerted or now.timestamp() - since < BLIND_SECONDS:
+def blind(since, alerted, now, send, src=Tuya):
+    """แจ้งครั้งเดียวเมื่ออ่านค่าไม่ได้นาน ไม่อย่างนั้นกลุ่มจะนึกว่าไฟปกติ"""
+    if alerted or now.timestamp() - since < src.blind_seconds:
         return alerted
-    send(f"ระบบเช็กไฟไม่ได้ ที่แยก {place()} (ติดต่อ Tuya ไม่ได้ ระหว่างนี้จะไม่แจ้งไฟดับ)\n"
+    send(f"ระบบเช็กไฟไม่ได้ ที่แยก {place()} ({src.blind_text} ระหว่างนี้จะไม่แจ้งไฟดับ)\n"
          + stamp(datetime.fromtimestamp(since, TH)))
     return True
 
@@ -368,14 +410,15 @@ def lock():
 def watch(stop, status, log=log):
     """เฝ้าดูจนกว่า stop จะถูก set และอัปเดตผลล่าสุดลงใน status"""
     with lock():
-        tuya = Tuya()
+        tuya = source()
+        local = isinstance(tuya, Agent)
         need("LINE_TOKEN"), need("LINE_TO")
         wait = num("OUTAGE_SECONDS", 10)
         interval = max(10, num("POLL_SECONDS", 10))
         notify_back = num("NOTIFY_BACK", 0) > 0
         state = load_state()
         log("เริ่มเฝ้าดู")
-        previous, latest = {}, {}
+        previous, latest, saved, last_error = {}, {}, None, None
         fail_since, fail_told = None, False
         rounds, everything = 0, True
         while not stop.is_set():
@@ -391,7 +434,7 @@ def watch(stop, status, log=log):
                         if meter == DEVICE:
                             now = datetime.now(TH)
                             fail_since = fail_since or now.timestamp()
-                            fail_told = blind(fail_since, fail_told, now, send_line)
+                            fail_told = blind(fail_since, fail_told, now, send_line, tuya)
                         raise
                     now = datetime.now(TH)
                     if meter == DEVICE:
@@ -420,12 +463,20 @@ def watch(stop, status, log=log):
                             evaluate_path(state, locate(volts, amps), now, wait, notify_back,
                                           send_line, add_history, main_on)
                     finally:
-                        save(state)
+                        if state != saved:
+                            save(state)
+                            saved = json.loads(json.dumps(state))
                         status["down"] = {k: dict(v) for k, v in state.items()}
                 except Exception as e:
                     errors.append(str(e))
-                    log(f"ผิดพลาด: {e}")
             status["error"] = " / ".join(dict.fromkeys(errors)) or None
+            if status["error"] and status["error"] != last_error:
+                log(f"ผิดพลาด: {status['error']}")
+            last_error = status["error"]
+            if local:
+                status["interval"] = AGENT_EVERY
+                stop.wait(AGENT_EVERY)
+                continue
             rounds += 1
             fast = min(filter(None, (pending(state, time.time() - tuya.last_report.get(m, 0), m)
                                      for m in meters())), default=None)
